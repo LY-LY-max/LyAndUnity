@@ -72,6 +72,68 @@
           assets[file.path] = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
         }
 
+        // 媒体密文仅在项目弹窗请求时下载，并缓存本次访问中已解密的视频。
+        const decryptedVideos = new Map();
+        const loadEncryptedVideo = async (assetPath, onProgress, signal) => {
+          const media = manifest.media?.[assetPath];
+          if (!media) throw new Error("找不到对应的加密视频。");
+          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
+
+          const cachedVideo = decryptedVideos.get(assetPath);
+          if (cachedVideo) {
+            onProgress?.({ phase: "ready", loaded: media.size, total: media.size });
+            return URL.createObjectURL(cachedVideo);
+          }
+
+          const mediaResponse = await fetch(media.path, {
+            cache: "force-cache",
+            credentials: "same-origin",
+            signal
+          });
+          if (!mediaResponse.ok) throw new Error("无法下载演示视频。");
+
+          const total = Number(mediaResponse.headers.get("Content-Length")) || 0;
+          let encryptedMedia;
+          if (!mediaResponse.body?.getReader) {
+            encryptedMedia = new Uint8Array(await mediaResponse.arrayBuffer());
+            onProgress?.({ phase: "download", loaded: encryptedMedia.length, total: total || encryptedMedia.length });
+          } else {
+            const reader = mediaResponse.body.getReader();
+            const pieces = [];
+            let loaded = 0;
+            while (true) {
+              if (signal?.aborted) {
+                await reader.cancel();
+                throw new DOMException("已取消视频载入。", "AbortError");
+              }
+              const { done, value } = await reader.read();
+              if (done) break;
+              pieces.push(value);
+              loaded += value.byteLength;
+              onProgress?.({ phase: "download", loaded, total });
+            }
+            encryptedMedia = new Uint8Array(loaded);
+            let offset = 0;
+            for (const piece of pieces) {
+              encryptedMedia.set(piece, offset);
+              offset += piece.byteLength;
+            }
+          }
+
+          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
+          onProgress?.({ phase: "decrypt", loaded: total || encryptedMedia.length, total: total || encryptedMedia.length });
+          const mediaNonce = encryptedMedia.slice(0, 12);
+          const videoBytes = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: mediaNonce }, key, encryptedMedia.slice(12)
+          );
+          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
+
+          const videoBlob = new Blob([videoBytes], { type: media.mimeType });
+          decryptedVideos.set(assetPath, videoBlob);
+          onProgress?.({ phase: "ready", loaded: media.size, total: media.size });
+          return URL.createObjectURL(videoBlob);
+        };
+
         const htmlUrl = assets["index.html"];
         const htmlResponse = await fetch(htmlUrl);
         const sourceHtml = await htmlResponse.text();
@@ -92,6 +154,7 @@
         document.write("<!doctype html>" + privateDocument.documentElement.outerHTML);
         document.close();
         window.__portfolioAssetMap = assets;
+        window.__portfolioLoadVideo = loadEncryptedVideo;
 
         // 保留分享密钥片段，让页面内锚点导航不会破坏可复制的访问链接。
         document.addEventListener("click", (event) => {
