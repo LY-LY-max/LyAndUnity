@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#061a35">
+  <title>私人作品集</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    body { display: grid; min-height: 100vh; margin: 0; place-items: center; padding: 24px; background: #061a35; color: #eaf4fc; }
+    main { width: min(520px, 100%); padding: 42px 38px; border: 1px solid #315477; background: #0a2342; }
+    .mark { width: 34px; height: 3px; margin-bottom: 25px; background: #61ddf4; }
+    p { margin: 0; color: #a9bfd6; font-size: 15px; line-height: 1.9; }
+    h1 { margin: 0 0 12px; font-size: 24px; font-weight: 500; letter-spacing: .04em; }
+    .status { margin-top: 23px; color: #61ddf4; font: 11px/1.8 Consolas, monospace; letter-spacing: .12em; }
+  </style>
+</head>
+<body>
+  <main id="gate" aria-live="polite">
+    <div class="mark" aria-hidden="true"></div>
+    <h1>私人作品集</h1>
+    <p id="message">正在验证分享链接并载入加密内容。</p>
+    <div class="status">PRIVATE SHARE / ENCRYPTED</div>
+  </main>
+  <script>
+    // 解密密钥从分享链接片段读取；浏览器不会把片段发送给静态托管服务器。
+    const updateMessage = (text) => {
+      const message = document.querySelector("#message");
+      if (message) message.textContent = text;
+    };
+
+    function readShareKey() {
+      const token = new URLSearchParams(location.hash.slice(1)).get("k");
+      if (!token) return null;
+      const normalized = token.replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+      return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+    }
+
+    function localPath(value) {
+      return value.split(/[?#]/, 1)[0].replace(/^\.\//, "").replace(/^\//, "");
+    }
+
+    async function unlockPortfolio() {
+      const rawKey = readShareKey();
+      if (!rawKey) {
+        updateMessage("请使用包含完整分享密钥的链接打开此页面。");
+        return;
+      }
+
+      try {
+        const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["decrypt"]);
+        const response = await fetch("portfolio.vault", { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) throw new Error("无法载入加密内容。");
+        const encrypted = new Uint8Array(await response.arrayBuffer());
+        const nonce = encrypted.slice(0, 12);
+        const plaintext = new Uint8Array(await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: nonce }, key, encrypted.slice(12)
+        ));
+
+        const headerSize = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength).getUint32(0);
+        const manifestStart = 4;
+        const manifestEnd = manifestStart + headerSize;
+        const manifest = JSON.parse(new TextDecoder().decode(plaintext.subarray(manifestStart, manifestEnd)));
+        const dataStart = manifestEnd;
+        const assets = Object.create(null);
+        for (const file of manifest.files) {
+          const start = dataStart + file.offset;
+          const bytes = plaintext.slice(start, start + file.length);
+          assets[file.path] = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
+        }
+
+        const htmlUrl = assets["index.html"];
+        const htmlResponse = await fetch(htmlUrl);
+        const sourceHtml = await htmlResponse.text();
+        const privateDocument = new DOMParser().parseFromString(sourceHtml, "text/html");
+        const scripts = [...privateDocument.querySelectorAll("script[src]")].map((script) => {
+          const filePath = localPath(script.getAttribute("src"));
+          script.remove();
+          return assets[filePath];
+        }).filter(Boolean);
+
+        privateDocument.querySelectorAll("link[href], img[src]").forEach((element) => {
+          const attribute = element.hasAttribute("href") ? "href" : "src";
+          const filePath = localPath(element.getAttribute(attribute));
+          if (assets[filePath]) element.setAttribute(attribute, assets[filePath]);
+        });
+
+        document.open();
+        document.write("<!doctype html>" + privateDocument.documentElement.outerHTML);
+        document.close();
+        window.__portfolioAssetMap = assets;
+
+        // 保留分享密钥片段，让页面内锚点导航不会破坏可复制的访问链接。
+        document.addEventListener("click", (event) => {
+          if (event.defaultPrevented) return;
+          const anchor = event.target.closest("a[href^='#']");
+          if (!anchor) return;
+          const target = document.getElementById(decodeURIComponent(anchor.getAttribute("href").slice(1)));
+          if (!target) return;
+          event.preventDefault();
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+
+        for (const source of scripts) {
+          await new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.async = false;
+            script.src = source;
+            script.onload = resolve;
+            script.onerror = () => reject(new Error("页面脚本载入失败。"));
+            document.head.append(script);
+          });
+        }
+      } catch {
+        updateMessage("此链接无效或内容暂时不可用，请确认使用收到的完整链接。");
+      }
+    }
+
+    unlockPortfolio();
+  </script>
+</body>
+</html>
