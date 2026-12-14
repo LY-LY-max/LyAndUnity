@@ -1,188 +1,55 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex, nofollow, noarchive">
-  <meta name="theme-color" content="#061a35">
-  <title>私人作品集</title>
-  <style>
-    :root { color-scheme: dark; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
-    * { box-sizing: border-box; }
-    body { display: grid; min-height: 100vh; margin: 0; place-items: center; padding: 24px; background: #061a35; color: #eaf4fc; }
-    main { width: min(520px, 100%); padding: 42px 38px; border: 1px solid #315477; background: #0a2342; }
-    .mark { width: 34px; height: 3px; margin-bottom: 25px; background: #61ddf4; }
-    p { margin: 0; color: #a9bfd6; font-size: 15px; line-height: 1.9; }
-    h1 { margin: 0 0 12px; font-size: 24px; font-weight: 500; letter-spacing: .04em; }
-    .status { margin-top: 23px; color: #61ddf4; font: 11px/1.8 Consolas, monospace; letter-spacing: .12em; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Protected Page</title>
+<style>
+  body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#FCD45E;display:flex;min-height:100vh;align-items:center;justify-content:center}
+  .box{background:#fff;border:2px solid #222;border-radius:16px;box-shadow:6px 6px 0 #222;padding:36px 32px;width:min(340px,86vw);text-align:center}
+  h1{font-size:18px;margin:0 0 18px;color:#222}
+  input{width:100%;box-sizing:border-box;padding:12px;border:2px solid #222;border-radius:10px;font-size:16px;text-align:center}
+  button{margin-top:14px;width:100%;padding:12px;border:2px solid #222;border-radius:10px;background:#E8890C;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.6;cursor:wait}
+  #msg{margin-top:12px;font-size:14px;color:#b00020;min-height:20px}
+</style>
 </head>
 <body>
-  <main id="gate" aria-live="polite">
-    <div class="mark" aria-hidden="true"></div>
-    <h1>私人作品集</h1>
-    <p id="message">正在验证分享链接并载入加密内容。</p>
-    <div class="status">PRIVATE SHARE / ENCRYPTED</div>
-  </main>
-  <script>
-    // 解密密钥从分享链接片段读取；浏览器不会把片段发送给静态托管服务器。
-    const updateMessage = (text) => {
-      const message = document.querySelector("#message");
-      if (message) message.textContent = text;
-    };
-
-    function readShareKey() {
-      const token = new URLSearchParams(location.hash.slice(1)).get("k");
-      if (!token) return null;
-      const normalized = token.replace(/-/g, "+").replace(/_/g, "/");
-      const decoded = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
-      return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+<div class="box">
+  <h1>请输入密码</h1>
+  <input id="pwd" type="password" autocomplete="current-password" placeholder="密码">
+  <button id="btn">打开</button>
+  <div id="msg"></div>
+</div>
+<script>
+const SALT="AQRRU7z+HSTGOiDgi9swxw==", IV="BMF87WJsoc1X7clS", PARTS=3;
+const b64ToBytes=b64=>{const bin=atob(b64);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;};
+async function unlock(){
+  const btn=document.getElementById('btn'), msg=document.getElementById('msg');
+  const password=document.getElementById('pwd').value;
+  if(!password){msg.textContent='请输入密码';return;}
+  btn.disabled=true; msg.style.color='#555'; msg.textContent='正在打开…';
+  try{
+    let b64='';
+    for(let i=1;i<=PARTS;i++){
+      const r=await fetch('data-'+i+'.txt');
+      if(!r.ok) throw new Error('load');
+      b64+=await r.text();
     }
-
-    function localPath(value) {
-      return value.split(/[?#]/, 1)[0].replace(/^\.\//, "").replace(/^\//, "");
-    }
-
-    async function unlockPortfolio() {
-      const rawKey = readShareKey();
-      if (!rawKey) {
-        updateMessage("请使用包含完整分享密钥的链接打开此页面。");
-        return;
-      }
-
-      try {
-        const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["decrypt"]);
-        const response = await fetch("portfolio.vault", { cache: "no-store", credentials: "same-origin" });
-        if (!response.ok) throw new Error("无法载入加密内容。");
-        const encrypted = new Uint8Array(await response.arrayBuffer());
-        const nonce = encrypted.slice(0, 12);
-        const plaintext = new Uint8Array(await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: nonce }, key, encrypted.slice(12)
-        ));
-
-        const headerSize = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength).getUint32(0);
-        const manifestStart = 4;
-        const manifestEnd = manifestStart + headerSize;
-        const manifest = JSON.parse(new TextDecoder().decode(plaintext.subarray(manifestStart, manifestEnd)));
-        const dataStart = manifestEnd;
-        const assets = Object.create(null);
-        for (const file of manifest.files) {
-          const start = dataStart + file.offset;
-          const bytes = plaintext.slice(start, start + file.length);
-          assets[file.path] = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
-        }
-
-        // 媒体密文仅在项目弹窗请求时下载，并缓存本次访问中已解密的视频。
-        const decryptedVideos = new Map();
-        const loadEncryptedVideo = async (assetPath, onProgress, signal) => {
-          const media = manifest.media?.[assetPath];
-          if (!media) throw new Error("找不到对应的加密视频。");
-          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
-
-          const cachedVideo = decryptedVideos.get(assetPath);
-          if (cachedVideo) {
-            onProgress?.({ phase: "ready", loaded: media.size, total: media.size });
-            return URL.createObjectURL(cachedVideo);
-          }
-
-          const mediaResponse = await fetch(media.path, {
-            cache: "force-cache",
-            credentials: "same-origin",
-            signal
-          });
-          if (!mediaResponse.ok) throw new Error("无法下载演示视频。");
-
-          const total = Number(mediaResponse.headers.get("Content-Length")) || 0;
-          let encryptedMedia;
-          if (!mediaResponse.body?.getReader) {
-            encryptedMedia = new Uint8Array(await mediaResponse.arrayBuffer());
-            onProgress?.({ phase: "download", loaded: encryptedMedia.length, total: total || encryptedMedia.length });
-          } else {
-            const reader = mediaResponse.body.getReader();
-            const pieces = [];
-            let loaded = 0;
-            while (true) {
-              if (signal?.aborted) {
-                await reader.cancel();
-                throw new DOMException("已取消视频载入。", "AbortError");
-              }
-              const { done, value } = await reader.read();
-              if (done) break;
-              pieces.push(value);
-              loaded += value.byteLength;
-              onProgress?.({ phase: "download", loaded, total });
-            }
-            encryptedMedia = new Uint8Array(loaded);
-            let offset = 0;
-            for (const piece of pieces) {
-              encryptedMedia.set(piece, offset);
-              offset += piece.byteLength;
-            }
-          }
-
-          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
-          onProgress?.({ phase: "decrypt", loaded: total || encryptedMedia.length, total: total || encryptedMedia.length });
-          const mediaNonce = encryptedMedia.slice(0, 12);
-          const videoBytes = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv: mediaNonce }, key, encryptedMedia.slice(12)
-          );
-          if (signal?.aborted) throw new DOMException("已取消视频载入。", "AbortError");
-
-          const videoBlob = new Blob([videoBytes], { type: media.mimeType });
-          decryptedVideos.set(assetPath, videoBlob);
-          onProgress?.({ phase: "ready", loaded: media.size, total: media.size });
-          return URL.createObjectURL(videoBlob);
-        };
-
-        const htmlUrl = assets["index.html"];
-        const htmlResponse = await fetch(htmlUrl);
-        const sourceHtml = await htmlResponse.text();
-        const privateDocument = new DOMParser().parseFromString(sourceHtml, "text/html");
-        const scripts = [...privateDocument.querySelectorAll("script[src]")].map((script) => {
-          const filePath = localPath(script.getAttribute("src"));
-          script.remove();
-          return assets[filePath];
-        }).filter(Boolean);
-
-        privateDocument.querySelectorAll("link[href], img[src]").forEach((element) => {
-          const attribute = element.hasAttribute("href") ? "href" : "src";
-          const filePath = localPath(element.getAttribute(attribute));
-          if (assets[filePath]) element.setAttribute(attribute, assets[filePath]);
-        });
-
-        document.open();
-        document.write("<!doctype html>" + privateDocument.documentElement.outerHTML);
-        document.close();
-        window.__portfolioAssetMap = assets;
-        window.__portfolioLoadVideo = loadEncryptedVideo;
-
-        // 保留分享密钥片段，让页面内锚点导航不会破坏可复制的访问链接。
-        document.addEventListener("click", (event) => {
-          if (event.defaultPrevented) return;
-          const anchor = event.target.closest("a[href^='#']");
-          if (!anchor) return;
-          const target = document.getElementById(decodeURIComponent(anchor.getAttribute("href").slice(1)));
-          if (!target) return;
-          event.preventDefault();
-          target.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-
-        for (const source of scripts) {
-          await new Promise((resolve, reject) => {
-            const script = document.createElement("script");
-            script.async = false;
-            script.src = source;
-            script.onload = resolve;
-            script.onerror = () => reject(new Error("页面脚本载入失败。"));
-            document.head.append(script);
-          });
-        }
-      } catch {
-        updateMessage("此链接无效或内容暂时不可用，请确认使用收到的完整链接。");
-      }
-    }
-
-    unlockPortfolio();
-  </script>
+    const cipher=b64ToBytes(b64.trim());
+    const baseKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveKey']);
+    const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64ToBytes(SALT),iterations:600000,hash:'SHA-256'},baseKey,{name:'AES-GCM',length:256},false,['decrypt']);
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(IV)},key,cipher);
+    const html=new TextDecoder().decode(plain);
+    document.open(); document.write(html); document.close();
+  }catch(e){
+    btn.disabled=false; msg.style.color='#b00020';
+    msg.textContent = (e && e.message==='load') ? '加载失败，请检查网络后重试' : '密码不正确';
+  }
+}
+document.getElementById('btn').addEventListener('click',unlock);
+document.getElementById('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')unlock();});
+</script>
 </body>
 </html>
