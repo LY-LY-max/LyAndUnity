@@ -1,55 +1,47 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>Protected Page</title>
-<style>
-  body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#FCD45E;display:flex;min-height:100vh;align-items:center;justify-content:center}
-  .box{background:#fff;border:2px solid #222;border-radius:16px;box-shadow:6px 6px 0 #222;padding:36px 32px;width:min(340px,86vw);text-align:center}
-  h1{font-size:18px;margin:0 0 18px;color:#222}
-  input{width:100%;box-sizing:border-box;padding:12px;border:2px solid #222;border-radius:10px;font-size:16px;text-align:center}
-  button{margin-top:14px;width:100%;padding:12px;border:2px solid #222;border-radius:10px;background:#E8890C;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
-  button:disabled{opacity:.6;cursor:wait}
-  #msg{margin-top:12px;font-size:14px;color:#b00020;min-height:20px}
-</style>
-</head>
-<body>
-<div class="box">
-  <h1>请输入密码</h1>
-  <input id="pwd" type="password" autocomplete="current-password" placeholder="密码">
-  <button id="btn">打开</button>
-  <div id="msg"></div>
-</div>
+<meta name="robots" content="noindex, nofollow"><title>Protected Page</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#f5f5f5}
+.box{background:#fff;padding:32px;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,.1);text-align:center;width:280px}
+input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;margin:12px 0;border:1px solid #ccc;border-radius:8px}
+button{width:100%;padding:10px;font-size:16px;border:0;border-radius:8px;background:#222;color:#fff;cursor:pointer}
+#msg{color:#c00;min-height:20px;font-size:14px}#prog{color:#888;font-size:13px;min-height:18px;margin-top:8px}</style></head>
+<body><div class="box"><h2>请输入密码</h2>
+<input id="pw" type="password" autocomplete="current-password">
+<button id="btn">打开</button><div id="msg"></div><div id="prog"></div></div>
 <script>
-const SALT="sDmTWSYiu5wDEKktHapsfA==", IV="mZl638oePL+8u2Kj", PARTS=3;
-const b64ToBytes=b64=>{const bin=atob(b64);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;};
-async function unlock(){
-  const btn=document.getElementById('btn'), msg=document.getElementById('msg');
-  const password=document.getElementById('pwd').value;
-  if(!password){msg.textContent='请输入密码';return;}
-  btn.disabled=true; msg.style.color='#555'; msg.textContent='正在打开…';
-  try{
-    let b64='';
-    for(let i=1;i<=PARTS;i++){
-      const r=await fetch('data-'+i+'.txt');
-      if(!r.ok) throw new Error('load');
-      b64+=await r.text();
-    }
-    const cipher=b64ToBytes(b64.trim());
-    const baseKey=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveKey']);
-    const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64ToBytes(SALT),iterations:600000,hash:'SHA-256'},baseKey,{name:'AES-GCM',length:256},false,['decrypt']);
-    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64ToBytes(IV)},key,cipher);
-    const html=new TextDecoder().decode(plain);
-    document.open(); document.write(html); document.close();
-  }catch(e){
-    btn.disabled=false; msg.style.color='#b00020';
-    msg.textContent = (e && e.message==='load') ? '加载失败，请检查网络后重试' : '密码不正确';
+const SALT="POL8LiRtPTkueRqcSMzQ0Q==", IV="+0ICgdu3feYu1gYt", VIV="noT2NzBqxIlykJMN", VERIFIER="gRxZxInwwU2OSElAEnGcCN1H", ITER=300000;
+const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const prog=document.getElementById('prog'), msg=document.getElementById('msg'), btn=document.getElementById('btn');
+// 预加载加密数据（输入密码时后台下载）
+let loaded=0; const totalParts=3;
+const dataPromise=(async()=>{
+  const parts=[];
+  for(let i=1;i<=totalParts;i++){
+    const r=await fetch('data-'+i+'.txt'); if(!r.ok) throw new Error('load');
+    parts.push(await r.text()); loaded++;
+    prog.textContent='正在加载 '+Math.round(loaded/totalParts*100)+'%';
   }
+  prog.textContent='';
+  return parts.join('');
+})();
+dataPromise.catch(()=>{ prog.textContent=''; });
+async function unlock(){
+  const pw=document.getElementById('pw').value;
+  if(!pw){ msg.textContent='请输入密码'; return; }
+  btn.disabled=true; msg.textContent='';
+  try{
+    const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+    const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64d(SALT),iterations:ITER,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
+    // 快速校验密码，不等数据下载
+    try{ await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(VIV)},key,b64d(VERIFIER)); }
+    catch(e){ msg.textContent='密码不正确'; btn.disabled=false; return; }
+    prog.textContent='密码正确，正在打开…';
+    const b64=await dataPromise;
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(IV)},key,b64d(b64.trim()));
+    document.open(); document.write(new TextDecoder().decode(plain)); document.close();
+  }catch(e){ msg.textContent='打开失败，请检查网络后重试'; btn.disabled=false; }
 }
-document.getElementById('btn').addEventListener('click',unlock);
-document.getElementById('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')unlock();});
-</script>
-</body>
-</html>
+btn.addEventListener('click',unlock);
+document.getElementById('pw').addEventListener('keydown',e=>{ if(e.key==='Enter') unlock(); });
+</script></body></html>
